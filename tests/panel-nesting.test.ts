@@ -20,7 +20,7 @@ const DEEP: BuiltFrom = {
     name: "tour", version: "26.10.19.#2", from: "app", parts: [
       { name: "foss-earth", version: "26.10.19.#5", from: "checkout", parts: [
         { name: "react", version: "19.2.6", from: "registry", repository: "https://github.com/facebook/react" },
-        { name: "@foss-earth/ui", version: "26.10.19.#1", from: "checkout", parts: [
+        { name: "@g-ai/3d-ui", version: "26.10.19.#1", from: "checkout", parts: [
           { name: "@foss-earth/about", version: "26.10.18.#3", from: "checkout", parts: [
             { name: "vite", version: "8.3.4", from: "registry", repository: "https://github.com/vitejs/vite" },
           ] },

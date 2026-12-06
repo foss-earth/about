@@ -59,6 +59,9 @@
     "check:implementation": "npm run lint && npm run typecheck && npm test && npm run build && node scripts/check-public-consumer.mjs && npm run check:vite-consumer",
     "check:vite-consumer": "node fixtures/vite/public-consumer.mjs && tsc -p fixtures/vite/tsconfig.json"
   },
+  "dependencies": {
+    "@g-ai/versioning": "file:../../g-ai/versioning"
+  },
   "devDependencies": {
     "@types/node": "24.12.4",
     "jsdom": "29.1.1",
