@@ -3,7 +3,7 @@
  * vite/builtFrom.ts. Hosts supply their app identity and source policy; this
  * adapter has no website root, browser runtime, renderer or worker dependency.
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { checkoutVersion as sharedCheckoutVersion, commitDay, commitVersion } from "@g-ai/versioning";
 
 export { commitDay, commitVersion };
@@ -415,13 +415,179 @@ export function bundledPackages(bundle: Record<string, unknown>, root: string, r
 /** JSON that can sit in a `<script>`: no "</script>" can end it early. */
 const scriptJson = (value: unknown): string => JSON.stringify(value).replace(/</g, "\\u003c");
 
+const DEV_BUILT_FROM_SUFFIX = "__foss-earth/built-from.json";
+const DEV_CACHE_TTL_MS = 30_000;
+const GIT_CONCURRENCY = 8;
+
+function gitCacheKey(dir: string, args: readonly string[]): string {
+  return `${dir}\0${args.join("\0")}`;
+}
+
+function execGitAsync(dir: string, args: readonly string[]): Promise<string | null> {
+  return new Promise(resolve => {
+    execFile("git", [...args], { cwd: dir, encoding: "utf8", timeout: 10_000 }, (error, stdout) => {
+      resolve(error ? null : stdout.trim());
+    });
+  });
+}
+
+async function runPool<T>(items: readonly T[], concurrency: number, task: (item: T) => Promise<void>): Promise<void> {
+  let index = 0;
+  const worker = async (): Promise<void> => {
+    while (index < items.length) {
+      const next = items[index++];
+      if (next !== undefined) await task(next);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+}
+
+/**
+ * Non-blocking dev provenance: pre-warms every Git query asynchronously in
+ * parallel so the dev server's event loop stays responsive while scanning
+ * linked workspace checkouts, then builds the exact same BuiltFrom tree.
+ */
+async function describeBuildAsync(input: DescribeBuildInput): Promise<BuiltFrom> {
+  if (input.reader) {
+    // Respect custom test/synthetic readers without spawning real git processes.
+    await Promise.resolve();
+    return describeBuild(input);
+  }
+  const reader = cached(nodeBuildReader);
+  if (input.history !== undefined && !Number.isFinite(input.history)) throw new RangeError("Build history length must be finite");
+  const historyLength = Math.max(1, Math.floor(input.history ?? 5));
+  const rootDir = reader.real(input.root);
+  const appManifest = reader.manifest(rootDir) ?? {};
+  const shared = new Set(input.dedupe ?? []);
+  const gitCache = new Map<string, string | null>();
+  const gitAsync = async (dir: string, args: readonly string[]): Promise<string | null> => {
+    const key = gitCacheKey(dir, args);
+    if (gitCache.has(key)) return gitCache.get(key) ?? null;
+    const out = await execGitAsync(dir, args);
+    gitCache.set(key, out);
+    return out;
+  };
+  const resolvePackage = (name: string, from: string): string | null => {
+    for (let dir = from; ; dir = path.dirname(dir)) {
+      const candidate = path.join(dir, "node_modules", name);
+      if (reader.exists(path.join(candidate, "package.json"))) return reader.real(candidate);
+      if (path.dirname(dir) === dir) return null;
+    }
+  };
+  const locate = (name: string, from: string, peer: boolean): string | null =>
+    (peer || shared.has(name) ? resolvePackage(name, rootDir) : null) ?? resolvePackage(name, from);
+
+  const visited = new Set<string>([rootDir]);
+  const checkouts: { dir: string; manifest: PackageManifest; from: "app" | "checkout" }[] = [
+    { dir: rootDir, manifest: appManifest, from: "app" },
+  ];
+  let frontier: { dir: string; manifest: PackageManifest }[] = [{ dir: rootDir, manifest: appManifest }];
+  while (frontier.length) {
+    const candidates: { dir: string; manifest: PackageManifest }[] = [];
+    for (const { dir, manifest } of frontier) {
+      const peers = new Set(Object.keys(manifest.peerDependencies ?? {}));
+      const declared = [...new Set([
+        ...Object.keys(manifest.dependencies ?? {}),
+        ...peers,
+        ...Object.keys(manifest.optionalDependencies ?? {}),
+      ])];
+      for (const name of declared) {
+        const found = locate(name, dir, peers.has(name) && !manifest.dependencies?.[name]);
+        if (!found || visited.has(found)) continue;
+        visited.add(found);
+        if (found.split(path.sep).includes("node_modules")) continue;
+        const childManifest = reader.manifest(found);
+        if (childManifest) candidates.push({ dir: found, manifest: childManifest });
+      }
+    }
+    const nextFrontier: { dir: string; manifest: PackageManifest }[] = [];
+    await runPool(candidates, GIT_CONCURRENCY, async candidate => {
+      const top = await gitAsync(candidate.dir, ["rev-parse", "--show-toplevel"]);
+      if (top !== null && reader.real(top) === candidate.dir) {
+        checkouts.push({ dir: candidate.dir, manifest: candidate.manifest, from: "checkout" });
+        nextFrontier.push(candidate);
+      }
+    });
+    frontier = nextFrontier;
+  }
+
+  await runPool(checkouts, GIT_CONCURRENCY, async ({ dir, manifest, from }) => {
+    const commit = await gitAsync(dir, ["rev-parse", "HEAD"]);
+    if (!commit || !COMMIT.test(commit)) return;
+    const tasks: Promise<unknown>[] = [
+      gitAsync(dir, ["log", `-n${Math.max(VERSION_LOOKBACK, historyLength)}`, "--format=%H%x1f%cI%x1f%s"]),
+      gitAsync(dir, ["remote", "get-url", "origin"]).then(async remote => {
+        const repository = webRepository(remote) ?? webRepository(manifest.repository);
+        if (repository) await gitAsync(dir, ["branch", "-r", "--contains", commit]);
+      }),
+    ];
+    if (!(from === "app" && input.appSource)) {
+      const paths = input.sourceFiles?.({ name: manifest.name ?? path.basename(dir), dir, manifest, from })
+        ?? (from === "app" ? [] : (manifest.files ?? []).filter(file => reader.exists(path.join(dir, file))));
+      tasks.push(gitAsync(dir, ["status", "--porcelain", "--", ...(paths.length ? paths : ["."])]));
+    }
+    if (from === "checkout") {
+      const entry = entryOf(manifest);
+      if (entry && reader.exists(path.join(dir, entry))) {
+        tasks.push(gitAsync(dir, ["ls-files", "--error-unmatch", "--", entry]));
+      }
+    }
+    await Promise.all(tasks);
+  });
+
+  const preloadedReader: BuildReader = {
+    ...reader,
+    git(dir, args) {
+      const key = gitCacheKey(dir, args);
+      return gitCache.has(key) ? (gitCache.get(key) ?? null) : nodeBuildReader.git(dir, args);
+    },
+  };
+  return describeBuild({ ...input, reader: preloadedReader });
+}
+
+/** Fast, zero-git placeholder embedded while the dev server finishes scanning checkouts in the background. */
+function minimalDevBuiltFrom(root: string, reader: BuildReader = nodeBuildReader): BuiltFrom {
+  const rootDir = reader.real(root);
+  const manifest = reader.manifest(rootDir) ?? {};
+  const part: BuiltFromPart = { name: manifest.name ?? path.basename(rootDir), from: "app" };
+  if (manifest.version && !(manifest.private && manifest.version === "0.0.0")) part.version = manifest.version;
+  return { built: "", dev: true, app: part };
+}
+
+function normalizedBasePath(base: string): string {
+  if (!base.startsWith("/")) return "/";
+  return base.endsWith("/") ? base : `${base}/`;
+}
+
 export function builtFrom(options: BuiltFromOptions = {}): Plugin {
   let root = process.cwd();
+  let base = "/";
   let built = "";
   let appSource: string | null = null;
   let dedupe: readonly string[] = [];
   /** One description per build, however many pages it has. */
   const described = new WeakMap<object, string>();
+  let devJson: string | null = null;
+  let devJsonAt = 0;
+  let devPending: Promise<string> | null = null;
+  let devWarmTimer: ReturnType<typeof setTimeout> | null = null;
+  let serverClosed = false;
+
+  const computeDevJson = (): Promise<string> => {
+    if (devPending) return devPending;
+    devPending = describeBuildAsync({ ...options, root, built: "", appSource, dedupe, bundled: null })
+      .then(result => {
+        const serialized = scriptJson(result);
+        devJson = serialized;
+        devJsonAt = Date.now();
+        return serialized;
+      })
+      .finally(() => {
+        devPending = null;
+      });
+    return devPending;
+  };
+
   return {
     name: "foss-earth-built-from",
     config(config, env) {
@@ -430,11 +596,79 @@ export function builtFrom(options: BuiltFromOptions = {}): Plugin {
     },
     configResolved(config) {
       root = config.root;
+      base = normalizedBasePath(config.base ?? "/");
       dedupe = config.resolve.dedupe ?? [];
+    },
+    configureServer(server) {
+      serverClosed = false;
+      const endpoint = `${base}${DEV_BUILT_FROM_SUFFIX}`;
+      const rootEndpoint = `/${DEV_BUILT_FROM_SUFFIX}`;
+      server.middlewares.use((req, res, next) => {
+        if (req.method !== "GET" && req.method !== "HEAD") return next();
+        const pathname = (req.url ?? "/").split("?", 1)[0];
+        if (pathname !== endpoint && pathname !== rootEndpoint) return next();
+        const ready = devJson !== null && Date.now() - devJsonAt < DEV_CACHE_TTL_MS
+          ? Promise.resolve(devJson)
+          : computeDevJson();
+        void ready.then(
+          json => {
+            if (res.writableEnded) return;
+            res.statusCode = 200;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.setHeader("cache-control", "no-store");
+            res.end(req.method === "HEAD" ? undefined : json);
+          },
+          () => {
+            if (res.writableEnded) return;
+            res.statusCode = 503;
+            res.setHeader("cache-control", "no-store");
+            res.end();
+          },
+        );
+      });
+
+      const scheduleWarmup = (): void => {
+        if (serverClosed || devJson !== null || devPending) return;
+        devWarmTimer = setTimeout(() => {
+          devWarmTimer = null;
+          if (!serverClosed) void computeDevJson().catch(() => {});
+        }, 25);
+        devWarmTimer.unref?.();
+      };
+      if (server.httpServer) {
+        if (server.httpServer.listening) scheduleWarmup();
+        else server.httpServer.once("listening", scheduleWarmup);
+        server.httpServer.once("close", () => {
+          serverClosed = true;
+          if (devWarmTimer) {
+            clearTimeout(devWarmTimer);
+            devWarmTimer = null;
+          }
+        });
+      }
     },
     // A normal hook: in a build it runs once the bundle is written, which is what it lists.
     transformIndexHtml(_html, ctx) {
       const bundle = ctx.bundle;
+      if (ctx.server && !bundle) {
+        // In a live dev server, never stall HTML TTFB on synchronous git scans:
+        // serve cached provenance immediately when warm, or embed a minimal
+        // placeholder and hydrate it from the background scan once ready.
+        if (devJson !== null) {
+          if (Date.now() - devJsonAt >= DEV_CACHE_TTL_MS && !devPending && !serverClosed) {
+            void computeDevJson().catch(() => {});
+          }
+          return [{ tag: "script", attrs: { type: "application/json", id: BUILT_FROM_ID }, children: devJson, injectTo: "body" }];
+        }
+        if (!serverClosed) void computeDevJson().catch(() => {});
+        const placeholder = scriptJson(minimalDevBuiltFrom(root, options.reader));
+        const endpoint = `${base}${DEV_BUILT_FROM_SUFFIX}`;
+        const hydrate = `(()=>{const e=document.getElementById(${JSON.stringify(BUILT_FROM_ID)});if(!e)return;fetch(${JSON.stringify(endpoint)},{cache:"no-store"}).then(r=>r.ok?r.text():"").then(t=>{if(t)e.textContent=t;}).catch(()=>{});})();`;
+        return [
+          { tag: "script", attrs: { type: "application/json", id: BUILT_FROM_ID }, children: placeholder, injectTo: "body" },
+          { tag: "script", children: hydrate, injectTo: "body" },
+        ];
+      }
       let json = bundle ? described.get(bundle) : undefined;
       if (json === undefined) {
         json = scriptJson(describeBuild({ ...options, root, built, appSource, dedupe, bundled: bundle ? bundledPackages(bundle, root, options.reader) : null }));

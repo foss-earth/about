@@ -91,6 +91,64 @@ describe("explicit host provenance ports", () => {
     expect(JSON.parse(runner.transform()[0].children)).toMatchObject({ built: "", dev: true, app: { name: "host", parts: [{ name: "owner" }] } });
   });
 
+  it("never blocks live dev HTML on synchronous git scans, serves the full tree over its endpoint, and caches warm loads", async () => {
+    const fake = reader();
+    const plugin = builtFrom({ reader: fake });
+    (plugin.config as Hook)({ define: {} }, { command: "serve" });
+    (plugin.configResolved as Hook)({ root, base: "/app/", resolve: { dedupe: [] } });
+
+    type Middleware = (req: { method: string; url: string }, res: {
+      statusCode: number;
+      writableEnded: boolean;
+      setHeader(name: string, value: string): void;
+      end(chunk?: string): void;
+    }, next: () => void) => void;
+    const middlewares: Middleware[] = [];
+    const fakeServer = { middlewares: { use: (fn: Middleware) => { middlewares.push(fn); } } };
+    (plugin.configureServer as Hook)(fakeServer);
+
+    // Cold HTML request returns immediately with a valid minimal placeholder + async hydration script and zero sync git calls.
+    const coldTags = (plugin.transformIndexHtml as Hook)("<html></html>", {
+      path: "/index.html",
+      filename: `${root}/index.html`,
+      server: fakeServer,
+    }) as { tag: string; attrs?: Record<string, string>; children: string }[];
+    expect(fake.calls).toEqual([]);
+    expect(coldTags).toHaveLength(2);
+    const placeholder = JSON.parse(coldTags[0].children) as BuiltFrom;
+    expect(isBuiltFrom(placeholder)).toBe(true);
+    expect(placeholder).toMatchObject({ built: "", dev: true, app: { name: "host", from: "app" } });
+    expect(coldTags[1].children).toContain("/app/__foss-earth/built-from.json");
+
+    // The endpoint responds with the full provenance tree once the background scan resolves.
+    const response = await new Promise<{ statusCode: number; headers: Record<string, string>; body: string }>((resolve, reject) => {
+      const headers: Record<string, string> = {};
+      const res = {
+        statusCode: 0,
+        writableEnded: false,
+        setHeader(name: string, value: string) { headers[name.toLowerCase()] = value; },
+        end(chunk?: string) {
+          res.writableEnded = true;
+          resolve({ statusCode: res.statusCode, headers, body: chunk ?? "" });
+        },
+      };
+      middlewares[0]({ method: "GET", url: "/app/__foss-earth/built-from.json" }, res, () => reject(new Error("middleware did not handle endpoint")));
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toContain("application/json");
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(JSON.parse(response.body)).toMatchObject({ built: "", dev: true, app: { name: "host", commit: HEAD, parts: [{ name: "owner", commit: OWNER }] } });
+
+    // Subsequent HTML loads embed the cached full tree directly with no hydration script.
+    const warmTags = (plugin.transformIndexHtml as Hook)("<html></html>", {
+      path: "/index.html",
+      filename: `${root}/index.html`,
+      server: fakeServer,
+    }) as { tag: string; attrs?: Record<string, string>; children: string }[];
+    expect(warmTags).toHaveLength(1);
+    expect(JSON.parse(warmTags[0].children)).toMatchObject({ built: "", dev: true, app: { name: "host", commit: HEAD, parts: [{ name: "owner", commit: OWNER }] } });
+  });
+
   it("describes the completed bundle once for multiple pages and escapes closing script content", () => {
     let descriptions = 0;
     const runner = pluginRunner({ reader: reader(), describe: part => { descriptions += 1; return { repository: `https://example.org/${part.name}</script>` }; } });
