@@ -87,6 +87,25 @@ const RULES = [...CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]
     return [item.slice(0, colon).trim(), item.slice(colon + 1).trim()];
   })) as Record<string, string>,
 }));
+/** Top-level pieces of a shorthand, so a calc() stays one side. */
+function boxSides(value: string): string[] {
+  const sides: string[] = [];
+  let current = "";
+  let depth = 0;
+  for (const char of value.trim()) {
+    if (char === "(") depth += 1;
+    else if (char === ")") depth = Math.max(0, depth - 1);
+    if (depth === 0 && char.trim() === "") {
+      if (current) sides.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  if (current) sides.push(current);
+  return sides;
+}
+
 const rule = (selector: string): Record<string, string> => {
   const found = RULES.filter(entry => entry.selector === selector);
   expect(found, selector).toHaveLength(1);
@@ -100,7 +119,7 @@ describe("About's stylesheet", () => {
     for (const { selector, declarations } of RULES) {
       for (const [property, value] of Object.entries(declarations)) {
         if (startOnly.has(property)) offenders.push(`${selector} { ${property}: ${value} }`);
-        const sides = value.split(/\s+/);
+        const sides = boxSides(value);
         // A four-value padding or margin with its left unlike its right indents.
         if ((property === "padding" || property === "margin") && sides.length === 4 && sides[3] !== sides[1]) offenders.push(`${selector} { ${property}: ${value} }`);
       }
@@ -112,11 +131,11 @@ describe("About's stylesheet", () => {
     expect(rule(".foss-earth-about__part")).toMatchObject({
       border: "1px solid rgba(148, 163, 184, 0.4)",
       "border-radius": "10px",
-      padding: "3px 6px",
+      padding: "calc(3px * var(--ui-padding-scale, 1)) calc(6px * var(--ui-padding-scale, 1))",
       background: "rgba(148, 163, 184, 0.08)",
     });
-    expect(rule(".foss-earth-about__part .foss-earth-about__part")).toEqual({ "border-radius": "8px", padding: "2px 5px" });
-    expect(rule(".foss-earth-about__part .foss-earth-about__part .foss-earth-about__part")).toEqual({ "border-radius": "6px", padding: "2px 4px" });
+    expect(rule(".foss-earth-about__part .foss-earth-about__part")).toEqual({ "border-radius": "8px", padding: "calc(2px * var(--ui-padding-scale, 1)) calc(5px * var(--ui-padding-scale, 1))" });
+    expect(rule(".foss-earth-about__part .foss-earth-about__part .foss-earth-about__part")).toEqual({ "border-radius": "6px", padding: "calc(2px * var(--ui-padding-scale, 1)) calc(4px * var(--ui-padding-scale, 1))" });
     expect(rule(':root[data-theme="light"] .foss-earth-about__part')).toEqual({ background: "rgba(255, 255, 255, 0.72)" });
     expect(rule('[data-ui-theme]:not([data-ui-theme="earth"]) .foss-earth-about__part')).toEqual({ "border-color": "var(--ui-border)" });
     // The parts a part holds flow at their own widths as a paragraph does, an open one taking the line.

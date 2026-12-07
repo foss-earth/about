@@ -1,8 +1,8 @@
 .foss-earth-about {
   display: grid;
   gap: 5px;
-  padding: 6px;
-  font-size: 13px;
+  padding: calc(6px * var(--ui-padding-scale, 1));
+  font-size: calc(13px * var(--ui-font-scale, 1));
   line-height: 1.45;
   user-select: text;
   -webkit-user-select: text;
@@ -15,7 +15,7 @@
 
 .foss-earth-about__title {
   margin: 0 0 1px;
-  font-size: 16px;
+  font-size: calc(16px * var(--ui-font-scale, 1));
 }
 
 .foss-earth-about__line,
@@ -26,13 +26,13 @@
 
 .foss-earth-about__note,
 .foss-earth-about__label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   opacity: 0.72;
 }
 
 .foss-earth-about__heading {
   margin: 3px 0 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -66,19 +66,19 @@
   max-width: 100%;
   border: 1px solid rgba(148, 163, 184, 0.4);
   border-radius: 10px;
-  padding: 3px 6px;
+  padding: calc(3px * var(--ui-padding-scale, 1)) calc(6px * var(--ui-padding-scale, 1));
   background: rgba(148, 163, 184, 0.08);
 }
 
 /* Each level a step smaller and tighter, so five fit in a 360 px phone. */
 .foss-earth-about__part .foss-earth-about__part {
   border-radius: 8px;
-  padding: 2px 5px;
+  padding: calc(2px * var(--ui-padding-scale, 1)) calc(5px * var(--ui-padding-scale, 1));
 }
 
 .foss-earth-about__part .foss-earth-about__part .foss-earth-about__part {
   border-radius: 6px;
-  padding: 2px 4px;
+  padding: calc(2px * var(--ui-padding-scale, 1)) calc(4px * var(--ui-padding-scale, 1));
 }
 
 .foss-earth-about__part:has(> .foss-earth-about__details[open]) {
@@ -127,25 +127,25 @@ summary.foss-earth-about__row:focus-visible {
 }
 
 .foss-earth-about__commit {
-  padding: 0 2px;
+  padding: 0 calc(2px * var(--ui-padding-scale, 1));
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.08);
-  font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font: calc(12px * var(--ui-font-scale, 1))/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
 .foss-earth-about__flag {
-  padding: 0 3px;
+  padding: 0 calc(3px * var(--ui-padding-scale, 1));
   border: 1px solid rgba(251, 191, 36, 0.6);
   border-radius: 999px;
   color: #fbbf24;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   white-space: nowrap;
 }
 
 .foss-earth-about__body {
   display: grid;
   gap: 3px;
-  padding: 2px 0 1px;
+  padding: calc(2px * var(--ui-padding-scale, 1)) 0 calc(1px * var(--ui-padding-scale, 1));
 }
 
 .foss-earth-about__links {
@@ -170,7 +170,7 @@ summary.foss-earth-about__row:focus-visible {
 .foss-earth-about__history {
   display: grid;
   gap: 1px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
 .foss-earth-about__history li {
@@ -191,7 +191,7 @@ summary.foss-earth-about__row:focus-visible {
   background: none;
   color: rgba(147, 197, 253, 0.95);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
 }
 
