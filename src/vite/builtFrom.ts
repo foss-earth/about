@@ -4,7 +4,7 @@
  * adapter has no website root, browser runtime, renderer or worker dependency.
  */
 import { execFile, execFileSync } from "node:child_process";
-import { checkoutVersion as sharedCheckoutVersion, commitDay, commitVersion } from "@g-ai/versioning";
+import { VERSION_LOOKBACK, checkoutVersion as sharedCheckoutVersion, commitDay, commitVersion } from "@g-ai/versioning";
 
 export { commitDay, commitVersion };
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -84,8 +84,6 @@ export const nodeBuildReader: BuildReader = {
 };
 
 const COMMIT = /^[0-9a-f]{40}$/;
-/** How many commits back a day's are counted: more than any day has had. */
-const VERSION_LOOKBACK = 400;
 
 /** Read the shared source version with the reader used by this adapter. */
 export function checkoutVersion(dir: string, reader: BuildReader = nodeBuildReader): string | undefined {

@@ -4,7 +4,7 @@ Presents what a FOSS Earth host was built from: its build identity, a tree of th
 
 ## Versions
 
-An app or a checkout is versioned by its latest commit, by the organization's rule in [CONTRIBUTING](https://github.com/foss-earth/.github/blob/main/CONTRIBUTING.md#versions), and the Vite adapter uses the shared `@g-ai/versioning` implementation: `commitVersion` (from a checkout's history), `checkoutVersion` (for a script with no Vite build, such as a site's own page) and `recordBuildInputs` (a deploy's `deployed-from.json`, so new code in any checkout an app is built from is a new version), all from `@foss-earth/about/vite`. Every FOSS Earth, UMN VR and 0SFS app and site takes its version from here. A package from a registry shows the version its own package.json gives.
+An app or a checkout is versioned by its latest commit, following the shared standard and core implementation in [g-AI-org/versioning](https://github.com/g-AI-org/versioning) (`@g-ai/versioning`). `@foss-earth/about/vite` re-exports `commitVersion` and wraps `checkoutVersion` with its build reader, and adds `builtFrom` and `recordBuildInputs` (a deploy's `deployed-from.json`, so new code in any checkout an app is built from is a new version). Every FOSS Earth, UMN VR and 0SFS app and site uses this provenance layer. A package from a registry shows the version its own `package.json` gives.
 
 ## Exports
 

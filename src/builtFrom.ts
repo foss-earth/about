@@ -37,7 +37,7 @@ export interface BuiltFromPart {
   /**
    * Its version. The app's and a checkout's is its commit's, "26.10.07#3": the
    * last two digits of the year, the month and the day of the commit in UTC, then
-   * "#" and its count among that day's commits (`commitVersion` in vite/builtFrom.ts).
+   * "#" and its count among that day's commits (`commitVersion` from `@g-ai/versioning`).
    * A package's is the one its package.json gives.
    */
   version?: string;
